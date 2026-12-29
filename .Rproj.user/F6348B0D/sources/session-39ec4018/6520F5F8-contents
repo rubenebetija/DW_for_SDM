@@ -1,0 +1,358 @@
+# pēc sarunas ar Andri 25.08.26
+
+# vajag binārus rastrus starp gadiem viena sezonālā griezuma ietvaros
+# salīdzinu katru secīgo gadu viena sezonālā griezuma ietvaros
+
+# libraries
+library(sf)
+library(terra)
+library(exactextractr)
+library(arrow)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# periodi un cikls
+
+periodi <- c(
+  "aprmay",
+  "aprjun",
+  "aprjul",
+  "apraug",
+  "mayjun",
+  "mayjul",
+  "mayaug",
+  "junjul",
+  "junaug",
+  "julaug"
+)
+
+for(periods in periodi) {
+
+message("Period: ", periods)
+  
+faili <- list.files("../Geodati/DW/DW_mosaic",pattern = paste0(periods,".tif$"), full.names = TRUE)
+  
+parmainas <- vector("list", length(faili)- 1)
+  
+for(i in 2:length(faili)) {
+  print(i)
+  pirmais <- terra::rast(faili[[i-1]])
+  otrais <- terra::rast(faili[[i]])
+  parmainas[[i - 1]] <- terra::ifel(pirmais == otrais, 0, 1)
+}
+
+parmainas_stack <- rast(parmainas)
+names(parmainas_stack) <- paste0(16:23,"_",17:24)
+
+writeRaster(parmainas_stack,paste0("../Geodati/DW/DW_change/",periods,"_change_stack.tif"))
+}            
+
+# pārbaudīju, vai ir NA vērtības (lai nav tā, ka tas tiek ieskaitīts kā pārmaiņas)
+# parmainas_stack <- rast("../Geodati/DW/DW_change/aprmay_change_stack.tif")
+# global(is.na(parmainas_stack), "sum", na.rm = TRUE)
+
+
+# un tagad - zonālā statistika
+
+# poligoni
+grupa1 <- read_sf("./poligoni_atlasiti/00_grupa1.gpkg")
+grupa2 <- read_sf("./poligoni_atlasiti/00_grupa2.gpkg")
+grupa3 <- read_sf("./poligoni_atlasiti/00_grupa3.gpkg")
+grupa4 <- read_sf("./poligoni_atlasiti/00_grupa4.gpkg")
+
+grupas <- c("grupa1","grupa2","grupa3","grupa4")
+
+faili2 <- list.files("../Geodati/DW/DW_change/",full.names = TRUE)
+#fails <- "../Geodati/DW/DW_change/apraug_change_stack.tif"
+
+for(grupa in grupas) {
+
+  pol <- get(grupa)
+  pol$area <- as.numeric(st_area(pol)) # platiba
+  pol$perimeter <- as.numeric(
+    st_length(st_boundary(pol))) # perimetrs
+  
+  rez_final <- pol
+  
+  for (fails in faili2) {
+    
+    r <- terra::rast(fails)
+    rez <- exactextractr::exact_extract(
+      r,
+      pol,
+      fun = "frac"
+    )
+    rez2 <- rez %>%
+      dplyr::select(starts_with("frac_1"))
+    
+    period <- tools::file_path_sans_ext(basename(fails))
+    period <- sub("_change_stack$", "", period)
+    
+    names(rez2) <- paste0(
+      period, "_", names(rez2)
+    )
+    
+    rez_final <- bind_cols(
+      rez_final,
+      rez2
+    )
+  }
+  
+  write_parquet(
+    st_drop_geometry(rez_final),
+    paste0(
+      "./rezultati_binari_parmainas/",
+      grupa,
+      "_change_frac.parquet"
+    )
+  )
+}
+
+# iegūtais rezultāts - pārmaiņu apjoms starp katru no gadiem konkrētajā sezonālajā griezumā
+# rindas - poligons, kolonnas - periods_gadi(starp kuriem salīdzina), resp, katrai perioda un gada kombinācijai sava kolonna
+# nepieciešamos gadus atlasu nākamajā analīzes failā (LULC_analize_sez_griezumi.Rmd)
+
+
+
+
+
+# 4. grupai (mežiem) vajag arī aprēķināt atšķirības starp pirmo un trešo gadu
+
+# vispirms binārie rastri jāsagatavo
+for(periods in periodi) {
+  
+  message("Period: ", periods)
+  
+  faili <- sort(list.files("../Geodati/DW/DW_mosaic",pattern = paste0(periods,".tif$"), full.names = TRUE))
+  
+  parmainas <- vector("list", length(faili)- 2)
+  
+  for(i in 3:length(faili)) {
+    print(i)
+    pirmais <- terra::rast(faili[[i-2]])
+    otrais <- terra::rast(faili[[i]])
+    parmainas[[i - 2]] <- terra::ifel(pirmais == otrais, 0, 1)
+  }
+  
+  parmainas_stack <- rast(parmainas)
+  names(parmainas_stack) <- paste0(16:22,"_",18:24)
+  
+  writeRaster(parmainas_stack,paste0("../Geodati/DW/DW_change/",periods,"3yr_change_stack.tif"))
+}
+
+
+
+
+grupa4 <- read_sf("./poligoni_atlasiti/00_grupa4.gpkg") %>%
+  mutate(
+    area = as.numeric(st_area(geom)),
+    perimeter = as.numeric(st_length(st_boundary(geom)))
+  )
+
+faili3yr <- list.files("../Geodati/DW/DW_change/",
+                       pattern = "3yr_change_stack\\.tif$",full.names = TRUE)
+
+rez_final <- grupa4
+
+for (fails in faili3yr) {
+  
+  r <- terra::rast(fails)
+  rez <- exactextractr::exact_extract(
+    r,
+    grupa4,
+    fun = "frac"
+  )
+  rez2 <- rez %>%
+    dplyr::select(starts_with("frac_1"))
+  
+  period <- tools::file_path_sans_ext(basename(fails))
+  period <- sub("3yr_change_stack$", "", period)
+  
+  names(rez2) <- paste0(
+    period, "_", names(rez2)
+  )
+  
+  rez_final <- bind_cols(
+    rez_final,
+    rez2
+  )
+}
+
+write_parquet(
+  st_drop_geometry(rez_final),
+  "./rezultati_binari_parmainas/grupa4_3yr_change_frac.parquet"
+)
+
+
+
+
+
+
+
+
+
+
+
+
+
+### turpmākais nav aktuāli - sakārtotā versija RMD izdrukā, 
+# bet zemākesošo saglabāju, mazums, pēkšņi ievajagas
+
+
+
+# ok, tagad aprēķini:
+
+# grupa1
+# 
+
+
+
+
+# grupa2
+grupa2 <- read_parquet("./rezultati_binari_parmainas/grupa2_change_frac.parquet")
+
+# šeit interesē pārmaiņas otrajā gadā
+
+class(grupa2$gads2)
+grupa2$gads2 <- as.numeric(grupa2$gads2)
+
+for (period in periodi) {
+  
+  grupa2[[paste0(period, "_change")]] <- NA_real_
+  
+  for (i in seq_len(nrow(grupa2))) {
+    
+    gads2 <- grupa2$gads2[i]
+    
+    # e.g. 2017 -> "16_17"
+    year_from <- sprintf("%02d", (gads2 - 1) %% 100)
+    year_to   <- sprintf("%02d", gads2 %% 100)
+    
+    col_name <- paste0(
+      period,
+      "_frac_1.",
+      year_from,
+      "_",
+      year_to
+    )
+    
+    if (col_name %in% names(grupa2)) {
+      grupa2[[paste0(period, "_change")]][i] <- grupa2[[col_name]][i]
+    }
+  }
+}
+
+grupa2_box <- grupa2 %>%
+  select(gads2,kods,grupa,ID,area,perimeter,
+         aprmay_change,aprjun_change,aprjul_change,apraug_change,mayjun_change,
+         mayjul_change,mayaug_change,junjul_change,junaug_change,julaug_change)
+
+# garais formāts
+grupa2_box_long <- grupa2_box %>%
+  pivot_longer(
+    cols = ends_with("_change"),
+    names_to = "period",
+    values_to = "change"
+  )
+
+
+grupa14 <- grupa2_box_long %>%
+  filter(grupa == "14")
+
+grupa14_plot <- ggplot(grupa14,
+    aes(x = period, y = change)
+  ) +
+  geom_boxplot(fill = "lightblue") +
+  labs(title = "grupa14, lggadīgais zālājs - vasarāji",
+    x = "Period",
+    y = "Fraction of changed pixels"
+  ) +
+  theme_minimal() 
+
+
+grupa15 <- grupa2_box_long %>%
+  filter(grupa == "15")
+
+grupa15_plot <- ggplot(grupa15,
+                       aes(x = period, y = change)
+) +
+  geom_boxplot(fill = "lightblue") +
+  labs(title = "grupa15, lggadīgais zālājs - ziemāji",
+       x = "Period",
+       y = "Fraction of changed pixels"
+  ) +
+  theme_minimal() 
+
+
+
+grupa16 <- grupa2_box_long %>%
+  filter(grupa == "16")
+
+grupa16_plot <- ggplot(grupa16,
+                       aes(x = period, y = change)
+) +
+  geom_boxplot(fill = "lightblue") +
+  labs(title = "grupa16, lggadīgais zālājs - kultivētais zālājs",
+       x = "Period",
+       y = "Fraction of changed pixels"
+  ) +
+  theme_minimal() 
+
+
+
+
+
+weighted_change_grupa <- grupa2_box %>%
+  group_by(grupa) %>%
+  summarise(
+    across(
+      ends_with("_change"),
+      ~ weighted.mean(
+        .x,
+        w = area,
+        na.rm = TRUE
+      )
+    ),
+    .groups = "drop"
+  )
+
+
+weighted_change_grupa <- grupa2_box %>%
+  group_by(grupa) %>%
+  summarise(
+    across(
+      ends_with("_change"),
+      ~ weighted.mean(
+        .x,
+        w = area,
+        na.rm = TRUE
+      )
+    ),
+    .groups = "drop"
+  )
+
+
+weighted_change_long <- weighted_change_grupa %>%
+  pivot_longer(
+    cols = ends_with("_change"),
+    names_to = "period",
+    values_to = "weighted_change"
+  )
+
+p <- ggplot(
+  weighted_change_long,
+  aes(x = period, y = weighted_change, group = grupa)
+) +
+  geom_line() +
+  geom_point() +
+  labs(
+    x = "Period",
+    y = "Area-weighted mean fraction of changed pixels",
+    group = "Grupa"
+  ) +
+  theme_minimal()
+
+p
+
+

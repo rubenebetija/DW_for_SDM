@@ -1,0 +1,422 @@
+# uzsākts 22.08.2026
+# šeit jāveic aprēķini katram poligonā ietilpstošajam pikselim
+
+
+## pakotnes
+library(terra)
+library(sf)
+library(dplyr)
+
+
+# poligonu grupas
+
+grupa1 <- read_sf("./poligoni_atlasiti/00_grupa1.gpkg")
+grupa2 <- read_sf("./poligoni_atlasiti/00_grupa2.gpkg")
+grupa3 <- read_sf("./poligoni_atlasiti/00_grupa3.gpkg")
+grupa4 <- read_sf("./poligoni_atlasiti/00_grupa4.gpkg")
+
+
+### DW dati
+
+dw_folder <- "../Geodati/DW/DW_mosaic"
+
+dw_files <- list.files(
+  dw_folder,
+  pattern = "^DW_.*\\.tif$",
+  full.names = TRUE
+)
+
+dw_files <- setNames(
+  dw_files,
+  tools::file_path_sans_ext(
+    basename(dw_files)
+  )
+)
+
+length(dw_files)
+
+
+# sākam aprēķinus
+# Visiem DW rastriem jābūt vienotai pikseļu numerācijai, ko es plānoju izmantot
+
+# 1. grupa
+# jāsāk ar referenci, lai zinātu, kurus pikseļus jāskatās
+ref_rastrs <- rast("../Geodati/DW/DW_mosaic/DW_2016_apraug.tif")
+
+poligoni_grupa1 <- vect(grupa1)
+
+# skatīšos pēc centriem - ja pikseļa centrs ietilpst poligonā, tas tiek ņemts vērā
+pixels_grupa1 <- terra::extract(
+  ref_rastrs,
+  poligoni_grupa1,
+  cells = TRUE
+)
+
+pixels_grupa1 <- pixels_grupa1 %>%
+  rename(
+    polygon_id = ID,
+    cell_id = cell
+  ) %>%
+  select(polygon_id,cell_id)
+
+# pievienošu extra info no oriģinālās tabulas
+pol_info1 <- grupa1 %>%
+  st_drop_geometry() %>%
+  rename(
+    polygon_id = ID
+  )
+
+pixels_grupa1 <- pixels_grupa1 %>%
+  left_join(
+    pol_info1,
+    by = "polygon_id"
+  )
+
+
+# nu aiziet
+for (raster_name in names(dw_files)) {
+  
+  message(raster_name)
+  
+  r <- rast(dw_files[[raster_name]])
+  
+  # Get values for all cells in the master table
+  pixels_grupa1[[raster_name]] <- values(r)[pixels_grupa1$cell]
+}
+
+saveRDS(pixels_grupa1,"./rezultati_pikselos/grupa1_master.rds")
+
+# te nekas nav jālabo, viss būs vajadzīgs
+arrow::write_parquet(pixels_grupa1,"./rezultati_pikselos/grupa1_aramzeme.parquet")
+
+
+
+################### 2. grupa
+# jāsāk ar referenci, lai zinātu, kurus pikseļus jāskatās
+poligoni_grupa2 <- vect(grupa2)
+
+# skatīšos pēc centriem - ja pikseļa centrs ietilpst poligonā, tas tiek ņemts vērā
+pixels_grupa2 <- terra::extract(
+  ref_rastrs,
+  poligoni_grupa2,
+  cells = TRUE
+)
+
+pixels_grupa2 <- pixels_grupa2 %>%
+  rename(
+    polygon_id = ID,
+    cell_id = cell
+  ) %>%
+  select(polygon_id,cell_id)
+
+# pievienošu extra info no oriģinālās tabulas
+pol_info2 <- grupa2 %>%
+  st_drop_geometry() %>%
+  rename(
+    polygon_id = ID
+  )
+
+pixels_grupa2 <- pixels_grupa2 %>%
+  left_join(
+    pol_info2,
+    by = "polygon_id"
+  )
+
+
+for (raster_name in names(dw_files)) {
+  
+  message(raster_name)
+  
+  r <- rast(dw_files[[raster_name]])
+  
+  # Get values for all cells in the master table
+  pixels_grupa2[[raster_name]] <- values(r)[pixels_grupa2$cell]
+}
+
+#saveRDS(pixels_grupa2,"./rezultati_pikselos/grupa2_master.rds")
+pixels_grupa2 <- readRDS("./rezultati_pikselos/grupa2_master.rds")
+
+# Te drusku jāsakārto tabula modelēšanai
+
+periodi <- c(
+  "aprmay",
+  "aprjun",
+  "aprjul",
+  "apraug",
+  "mayjun",
+  "mayjul",
+  "mayaug",
+  "junjul",
+  "junaug",
+  "julaug"
+)
+
+
+# jāuztaisa kolonnas, kurās būtu vērtības "pirms" un "pēc" atkarībā no gada
+year_pairs <- unique(
+  pixels_grupa2[, c("gads1", "gads2")]
+)
+
+rezultati_2 <- vector(
+  "list",
+  nrow(year_pairs)
+)
+
+for (j in seq_len(nrow(year_pairs))) {
+  
+  y1 <- year_pairs$gads1[j]
+  y2 <- year_pairs$gads2[j]
+  
+  message(
+    "Processing: ",
+    y1, " -> ", y2
+  )
+  
+  temp <- pixels_grupa2[
+    pixels_grupa2$gads1 == y1 &
+      pixels_grupa2$gads2 == y2,
+    ,
+    drop = FALSE
+  ]
+  
+  # Keep only metadata
+  out <- temp %>%
+    select(
+      polygon_id,
+      cell_id,
+      kods,
+      grupa,
+      gads1,
+      gads2
+    )
+  
+  for (period in periodi) {
+    
+    before_col <- paste0(
+      "DW_", y1, "_", period
+    )
+    
+    after_col <- paste0(
+      "DW_", y2, "_", period
+    )
+    
+    out[[paste0("before_", period)]] <-
+      temp[[before_col]]
+    
+    out[[paste0("after_", period)]] <-
+      temp[[after_col]]
+  }
+  
+  rezultati_2[[j]] <- out
+}
+
+rezultati_2 <- bind_rows(rezultati_2)
+
+# saglabāšu
+arrow::write_parquet(rezultati_2,"./rezultati_pikselos/grupa2_zalajs-aramzeme.parquet")
+
+
+
+
+############### 3. grupa
+# jāsāk ar referenci, lai zinātu, kurus pikseļus jāskatās
+poligoni_grupa3 <- vect(grupa3)
+
+# skatīšos pēc centriem - ja pikseļa centrs ietilpst poligonā, tas tiek ņemts vērā
+pixels_grupa3 <- terra::extract(
+  ref_rastrs,
+  poligoni_grupa3,
+  cells = TRUE
+)
+
+pixels_grupa3 <- pixels_grupa3 %>%
+  rename(
+    polygon_id = ID,
+    cell_id = cell
+  ) %>%
+  select(polygon_id,cell_id)
+
+# pievienošu extra info no oriģinālās tabulas
+pol_info3 <- grupa3 %>%
+  st_drop_geometry() %>%
+  rename(
+    polygon_id = ID
+  )
+
+pixels_grupa3 <- pixels_grupa3 %>%
+  left_join(
+    pol_info3,
+    by = "polygon_id"
+  )
+
+
+for (raster_name in names(dw_files)) {
+  
+  message(raster_name)
+  
+  r <- rast(dw_files[[raster_name]])
+  
+  # Get values for all cells in the master table
+  pixels_grupa3[[raster_name]] <- values(r)[pixels_grupa3$cell]
+}
+
+saveRDS(pixels_grupa3,"./rezultati_pikselos/grupa3_master.rds")
+
+# Te arī visloģiskāk saglabāt visu
+arrow::write_parquet(pixels_grupa3,"./rezultati_pikselos/grupa3_biotopi.parquet")
+
+
+
+
+
+
+
+################# 4. grupa
+# jāsāk ar referenci, lai zinātu, kurus pikseļus jāskatās
+poligoni_grupa4 <- vect(grupa4)
+
+# skatīšos pēc centriem - ja pikseļa centrs ietilpst poligonā, tas tiek ņemts vērā
+pixels_grupa4 <- terra::extract(
+  ref_rastrs,
+  poligoni_grupa4,
+  cells = TRUE
+)
+
+pixels_grupa4 <- pixels_grupa4 %>%
+  rename(
+    polygon_id = ID,
+    cell_id = cell
+  ) %>%
+  select(polygon_id,cell_id)
+
+# pievienošu extra info no oriģinālās tabulas
+pol_info4 <- grupa4 %>%
+  st_drop_geometry() %>%
+  rename(
+    polygon_id = ID
+  )
+
+pixels_grupa4 <- pixels_grupa4 %>%
+  left_join(
+    pol_info4,
+    by = "polygon_id"
+  )
+
+
+for (raster_name in names(dw_files)) {
+  
+  message(raster_name)
+  
+  r <- rast(dw_files[[raster_name]])
+  
+  # Get values for all cells in the master table
+  pixels_grupa4[[raster_name]] <- values(r)[pixels_grupa4$cell]
+}
+
+saveRDS(pixels_grupa4,"./rezultati_pikselos/grupa4_master.rds")
+
+# Empty list to store results
+rezultati_4 <- vector(
+  "list",
+  length(unique(grupa4$gads))
+)
+
+# Unique change years
+change_years <- sort(unique(grupa4$gads))
+
+
+for (j in seq_along(change_years)) {
+  
+  gads <- change_years[j]
+  
+  message(
+    "Processing: ",
+    gads - 1, " -> ",
+    gads, " -> ",
+    gads + 1
+  )
+  
+  # ----------------------------------------------------------
+  # Select polygons with this change year
+  # ----------------------------------------------------------
+  
+  temp <- pixels_grupa4[
+    pixels_grupa4$gads == gads,
+    ,
+    drop = FALSE
+  ]
+  
+  
+  # ----------------------------------------------------------
+  # Keep polygon/pixel information
+  # ----------------------------------------------------------
+  
+  out <- temp %>%
+    select(
+      polygon_id,
+      cell_id,
+      vgr,
+      p_cirp,
+      gads,
+      gk,
+      skujkoki,
+      lapkoki,
+      grupa
+    )
+  
+  
+  # ----------------------------------------------------------
+  # Extract BEFORE / CHANGE / AFTER for every period
+  # ----------------------------------------------------------
+  
+  for (period in periodi) {
+    
+    before_col <- paste0(
+      "DW_", gads - 1, "_", period
+    )
+    
+    change_col <- paste0(
+      "DW_", gads, "_", period
+    )
+    
+    after_col <- paste0(
+      "DW_", gads + 1, "_", period
+    )
+    
+    
+    # Check that the required columns exist
+    if (!all(
+      c(before_col, change_col, after_col) %in%
+      names(temp)
+    )) {
+      
+      warning(
+        "Missing DW column for year ",
+        gads,
+        ", period ", period
+      )
+      
+      next
+    }
+    
+    
+    # Add classifications
+    out[[paste0("before_", period)]] <-
+      temp[[before_col]]
+    
+    out[[paste0("change_", period)]] <-
+      temp[[change_col]]
+    
+    out[[paste0("after_", period)]] <-
+      temp[[after_col]]
+  }
+  
+  
+  # Store this change-year group
+  rezultati_4[[j]] <- out
+}
+
+rezultati_4 <- bind_rows(rezultati_4)
+
+# saglabāju
+arrow::write_parquet(rezultati_4,"./rezultati_pikselos/grupa4_cirtes.parquet")
