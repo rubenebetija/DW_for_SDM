@@ -19,9 +19,9 @@ and documentation.
 The repository will include scripts and instructions for:
 
 - Retrieving Dynamic World data and generating seasonal land-cover
-  composites in Google Earth Engine.
-- Preparing analysis polygons and assigning environmental groups.
-- Calculating pixel-level classification changes and polygon summaries.
+  composites in Google Earth Engine;
+- Preparing analysis polygons and assigning environmental groups;
+- Calculating pixel-level classification changes and polygon summaries;
 - Producing the summary tables and figures presented in the manuscript.
 
 The workflow evaluates classification stability and responses to recorded

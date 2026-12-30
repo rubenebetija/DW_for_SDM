@@ -1,1 +1,1 @@
-# this script will contain calculations of class frequencies
+# this script will contain command lines for calculations of class frequencies
