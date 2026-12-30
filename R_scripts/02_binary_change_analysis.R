@@ -114,7 +114,6 @@ for(grupa in grupas) {
 }
 
 
-
 #### Calculations, group 4 (years 1-3) ----
 
 # binary raster stacks for years 1-3
@@ -182,6 +181,146 @@ write_parquet(
 
 
 
+#### Weighted average change calculations ----
+# For change fraction figures
+
+
+##### Group 1 ----
+# weighted average of all analysis years
+
+grupa1 <- read_parquet("./rezultati_binari_parmainas/grupa1_change_frac.parquet")
+
+grupa1_parmainas <- grupa1 %>%
+  select(grupa,ID,area,perimeter)
+
+for (period in periodi) {
+  
+  cols <- grep(
+    paste0("^", period, "_frac_1"),
+    names(grupa1),
+    value = TRUE
+  )
+  
+  grupa1_parmainas[[period]] <- rowMeans(
+    grupa1[, cols],
+    na.rm = TRUE
+  )
+}
+
+
+##### Group 2 ----
+# change fraction whne comparing year before and after change
+
+grupa2 <- read_parquet("./rezultati_binari_parmainas/grupa2_change_frac.parquet")
+
+grupa2_parmainas <- grupa2 %>%
+  select(gads1,gads2,kods,grupa,ID,area,perimeter)
+
+grupa2$gads2 <- as.numeric(grupa2$gads2)
+
+for (period in periodi) {
+  
+  grupa2_parmainas[[period]] <- NA_real_
+  
+  for (i in seq_len(nrow(grupa2))) {
+    
+    gads2 <- grupa2$gads2[i]
+    
+    year_from <- sprintf("%02d", (gads2 - 1) %% 100)
+    year_to   <- sprintf("%02d", gads2 %% 100)
+    
+    col_name <- paste0(
+      period,
+      "_frac_1.",
+      year_from,
+      "_",
+      year_to
+    )
+    
+    if (col_name %in% names(grupa2)) {
+      grupa2_parmainas[[paste0(period)]][i] <- grupa2[[col_name]][i]
+    }
+  }
+}
+
+
+##### Group 3 ----
+# Weighted average change fractions from observation year and all years before
+
+grupa3 <- read_parquet("./rezultati_binari_parmainas/grupa3_change_frac.parquet")
+
+grupa3_parmainas <- grupa3 %>%
+  select(CODE_EC,NAME_EC,VARIANT_EC,OBS_DATE,gads,grupa,ID,perimeter,area)
+
+for (period in periodi) {
+  
+  cols <- grep(
+    paste0("^", period, "_frac_1"),
+    names(grupa3),
+    value = TRUE
+  )
+  
+  grupa3_parmainas[[period]] <- sapply(seq_len(nrow(grupa3)), function(i) {
+    
+    gads <- grupa3$gads[i]
+    
+    years <- 2016:(gads)
+    
+    year_cols <- paste0(
+      period, "_frac_1.",
+      sprintf("%02d", years %% 100),
+      "_",
+      sprintf("%02d", (years + 1) %% 100)
+    )
+    
+    year_cols <- year_cols[year_cols %in% cols]
+    
+    mean(
+      as.numeric(grupa3[i, year_cols]),
+      na.rm = TRUE
+    )
+  })
+}
+
+
+##### Group 4 ----
+# change fraction when comparing year before and after change (years 1 - 3)
+grupa4 <- read_parquet("./rezultati_binari_parmainas/grupa4_3yr_change_frac.parquet")
+
+grupa4_parmainas <- grupa4 %>%
+  select(vgr,p_cirp,gads,gk,skujkoki,lapkoki,grupa,ID,area,perimeter)
+
+grupa4$gads <- as.numeric(grupa4$gads)
+
+for (period in periodi) {
+  
+  grupa4[[paste0(period)]] <- NA_real_
+  
+  for (i in seq_len(nrow(grupa4))) {
+    
+    gads <- grupa4$gads[i]
+    
+    year_from <- sprintf("%02d", (gads - 1) %% 100)
+    year_to   <- sprintf("%02d", (gads + 1) %% 100)
+    
+    col_name <- paste0(
+      period,
+      "_frac_1.",
+      year_from,
+      "_",
+      year_to
+    )
+    
+    if (col_name %in% names(grupa4)) {
+      grupa4_parmainas[[paste0(period)]][i] <- grupa4[[col_name]][i]
+    }
+  }
+}
+
+
+# joining groups
+unchanged_groups <- bind_rows(grupa1_parmainas,grupa3_parmainas)
+changed_groups <- bind_rows(grupa2_parmainas,grupa4_parmainas)
 
 
 
@@ -191,26 +330,3 @@ write_parquet(
 
 
 
-
-
-
-
-
-
-
-
-
-
-# defining seasonal periods
-periodi <- c(
-  "aprmay",
-  "aprjun",
-  "aprjul",
-  "apraug",
-  "mayjun",
-  "mayjul",
-  "mayaug",
-  "junjul",
-  "junaug",
-  "julaug"
-)
